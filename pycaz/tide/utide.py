@@ -9,6 +9,7 @@ import pandas as pd
 import xarray as xr
 from netCDF4 import Dataset
 from tqdm import tqdm
+from pathlib import Path
 from utide._time_conversion import _normalize_time as date2num
 from utide._ut_constants import ut_constants, constit_index_dict
 from utide.astronomy import ut_astron
@@ -232,14 +233,14 @@ def nodal_factor(t, consts, lat, correct_phase=True):
 
 
 def reconstruct_waterlevel(
-        fn: PathLike,
         atlas: Atlas,
         timestamps: ArrayLike,
-        epoch: Union[None, TimestampConvertibleTypes] = None) -> xr.Dataset:
+        fn: PathLike | None,
+        epoch: Union[None, TimestampConvertibleTypes] = None) -> xr.Dataset | PathLike:
     """
     Reconstruct waterlevel from an atlas using utide in and save to a netcdf file
 
-    :param fn: File path for saving the reconstructed water levels
+    :param fn: File path for saving the reconstructed water levels, None to return a dataset
     :param atlas: A tidal atlas
     :param timestamps: A series of times when the water levels are to be reconstructed
     :param epoch: Epoch to be used in the output nc file. Defaults to first timestep (None).
@@ -268,7 +269,15 @@ def reconstruct_waterlevel(
 
     elev_unit = atlas_utide.units["amp"]
 
-    with Dataset(fn, "w", format="NETCDF4_CLASSIC") as nc:
+    if fn is None:
+        now_str = pd.to_datetime("now").strftime("%Y%m%d%H%M%S")
+        fn_out = Path(f"./.tmp_{now_str}.nc")
+    else:
+        fn_out = Path(fn)
+
+    logging.info(f"Writting reconstructed water level to {fn_out}")
+
+    with Dataset(fn_out, "w", format="NETCDF4_CLASSIC") as nc:
         # Dimensions
         nc.createDimension(dimname="lon", size=len(lon))
         nc.createDimension(dimname="lat", size=len(lat))
@@ -356,10 +365,18 @@ def reconstruct_waterlevel(
             if i % 100 == 0:
                 nc.sync()
 
-    # Now return the dataset
-    ds = xr.open_dataset(fn)
+        logging.info(f"Reconstructed water level file {fn_out} is created successfully")
 
-    return ds
+    if fn is None:
+        with xr.open_dataset(fn_out) as ds:
+            ds = ds.load()
+        
+        fn_out.unlink()
+        logging.info(f"Tempfile {fn_out} is removed, returning Dataset")
+        return ds
+    else:
+        logging.info(f"Returning reconstructed water level filename")
+        return Path(fn_out)
 
 
 def coef2df(coef:dict) -> pd.DataFrame:
