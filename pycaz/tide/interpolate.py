@@ -1,7 +1,29 @@
 # -*- coding: utf-8 -*-
 
 import numpy as np
+import xarray as xr
+
+from .utilities import to_cartesian, to_polar
+
 from pycaz.typing import ArrayLike
+
+def interp_complex_ds(ds:xr.Dataset, **kwargs) -> xr.Dataset:
+    """Interpolate amp,pha pair in complex cartesian coords
+
+    Args:
+        ds (xr.Dataset): dataset to be interpolated containing amp, pha variables. pha is expected in degrees phase-lag.
+        **kwargs: interpolation keywords passed to xarray.Dataset.interp command
+
+    Returns:
+        xr.Dataset: interpolated amp,pha dataset with variable attributes from the input
+    """
+    ds_uv = to_cartesian(ds)
+    ds_uv_interp = ds_uv.interp(**kwargs)
+    ds_amp_pha = to_polar(ds_uv_interp)
+
+    ds_amp_pha.amp.attrs = ds.amp.attrs
+    ds_amp_pha.pha.attrs = ds.pha.attrs
+    return ds_amp_pha
 
 
 def interp_complex_1D(x: float, bnds: ArrayLike, amp_pha: ArrayLike, pha_unit="degrees") -> np.ndarray:

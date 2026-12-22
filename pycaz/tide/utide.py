@@ -19,8 +19,6 @@ with np.errstate(invalid="ignore"):
 from pycaz.typing import ArrayLike, TimestampConvertibleTypes, PathLike
 from .atlas import Atlas
 
-logging.getLogger(__name__)
-
 # required information from utide package
 sat = ut_constants.sat
 shallow = ut_constants.shallow
@@ -259,8 +257,8 @@ def reconstruct_waterlevel(
     const_available, const_missing = utide_names(atlas.waves)
     atlas_utide = atlas.select(const_available)
     if len(const_missing):
-        print(f"{len(const_missing)} constituents - {' '.join(const_missing)} - are missing in utide.")
-        print(f"Reconstructing from {' '.join(list(const_available.keys()))}")
+        logging.warning(f"{len(const_missing)} constituents - {' '.join(const_missing)} - are missing in utide.")
+        logging.warning(f"Reconstructing from {' '.join(list(const_available.keys()))}")
 
     lon = atlas_utide.lon
     lat = atlas_utide.lat
@@ -341,7 +339,7 @@ def reconstruct_waterlevel(
         var_elev.units = elev_unit
         var_elev.long_name = "Tidal water level elevation"
 
-        nc.description = f"Water level created from tidal constituents in python"
+        nc.description = f"Water level created from tidal constituents using pycaz.tide.utide.reconstruct_waterlevel"
         nc.constituents = ",".join(list(const_available.keys()))
 
         for i, t in enumerate(tqdm(timestamps)):

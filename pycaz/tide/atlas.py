@@ -9,6 +9,7 @@ import re
 from glob import glob
 from pathlib import Path
 from typing import Union, List, Dict, Callable
+import logging
 
 import numpy as np
 import xarray as xr
@@ -42,7 +43,7 @@ class Atlas:
         """
         A class to contain an atlas of constituents.
 
-        :param database: Dictionary with constituents as key. The content should contain a `dataset.Dataset` object,
+        :param database: Dictionary with constituents as key. The content should contain a dataset: `dataset.Dataset` object,
         if not a dataset object then it should contain a `fn` pointing to the dataset.
         :param grid_type: Type of the data grid.
             - "structured": contains a lon, lat dataset with amp(lat, lon), and pha(lat, lon)
@@ -99,7 +100,9 @@ class Atlas:
         Update the unit from the first dataset in the database
         """
         self.units = self[self.waves[0]].units
-        print(f"units are set to {self.units}")
+        amp_unit = self.units["amp"]
+        pha_unit = self.units["pha"]
+        logging.info(f"Atlas units set to amp({amp_unit}), pha({pha_unit})")
 
     def rename(self, mapping:Dict) -> "Atlas":
         renamed_database = dict()
@@ -107,9 +110,9 @@ class Atlas:
             try:
                 new_name = mapping[wave]
                 renamed_database[new_name] = self.database[wave]
-                print(f"Renamed {wave} -> {new_name}")
+                logging.info(f"Renamed {wave} -> {new_name}")
             except KeyError:
-                print(f"{wave} not found in database")
+                logging.fatal(f"{wave} not found in database")
 
         return Atlas(
             database=renamed_database,
@@ -120,11 +123,11 @@ class Atlas:
         )
 
 
-    def interp(self, xy: Union[ArrayLike, None] = None, method="linear", **kwargs) -> "Atlas":
+    def interp(self, xy: Union[ArrayLike, None] = None, method="complex", **kwargs) -> "Atlas":
         """
 
         :param xy: xy points to be interpolated. If not provided, interpolates all points.
-        :param method: Interpolation method among `linear`, `nearest`, `complex`. Defaults to `linear`.
+        :param method: Interpolation method among `linear`, `nearest`, `complex`. Defaults to `complex`.
         :param kwargs: Keyword arguments passed to interpolation methods.
         :return: Interpolated Atlas object
         """
@@ -140,6 +143,26 @@ class Atlas:
         return Atlas(
             database=database,
             grid_type=grid_type,
+            lon180=self.lon180,
+            units=self.units,
+            variables=self.variables)
+
+    def sel(self, xy=None, **kwargs):
+        """
+        Apply xarray selection on the datasets in the atlas
+
+        Args:
+            xy: a set of points in (N, 2) shape 
+            **kwargs: keyword arguments to pass to xarray sel method
+        """
+        database = {}
+        for wave in self.waves:
+            ds_sel = self[wave].sel(xy, **kwargs)
+            database[wave] = {"dataset": ds_sel} # getting the xr.Dataset object
+
+        return Atlas(
+            database=database,
+            grid_type=ds_sel.grid_type,
             lon180=self.lon180,
             units=self.units,
             variables=self.variables)
@@ -234,6 +257,18 @@ class Atlas:
             amp, pha = np.atleast_3d([]), np.atleast_3d([])
 
         return amp, pha
+
+    def __repr__(self):
+        str_atlas_type = f"Atlas type: {self.grid_type}"
+        str_nconst = f"Num waves: {len(self.waves)}"
+        str_consts = "Waves: " + ",".join(self.waves)
+
+        amp_unit = self.units["amp"]
+        pha_unit = self.units["pha"]
+        str_units = f"Units: amp in {amp_unit}, pha in {pha_unit}"
+        
+        repr_str = "\n".join([str_atlas_type, str_nconst, str_consts, str_units])
+        return repr_str
 
     def to_netcdf(self, fdir: PathLike, suffix="", prefix=""):
         """

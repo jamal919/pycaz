@@ -11,12 +11,17 @@ from scipy.interpolate import RegularGridInterpolator
 
 from pycaz.typing import ArrayLike, PathLike, Literal
 from .interpolate import interp_complex_2D
-from .utilities import grid_around
+from .utilities import grid_around, to_cartesian, to_polar
 
 
 # Abstract Dataset Class
 # Each dataset derived from this class must contain the defined properties and methods at minimum
 class Dataset(ABC):
+    @property
+    @abstractmethod
+    def grid_type(self):
+        pass
+
     @property
     @abstractmethod
     def lon(self):
@@ -72,6 +77,10 @@ class PointsDataset(Dataset):
         self.units = units
 
     @property
+    def grid_type(self):
+        return "points"
+
+    @property
     def lat(self):
         return self.ds["lat"]
 
@@ -117,6 +126,10 @@ class GriddedDataset(Dataset):
         self.units = units
 
     @property
+    def grid_type(self):
+        return "structured"
+
+    @property
     def lon(self):
         return self.ds["lon"]
 
@@ -136,91 +149,65 @@ class GriddedDataset(Dataset):
     def values(self):
         return np.stack([self.amp, self.pha]).T  # ()
 
+    def _interp_complex(self, **kwargs):
+        """Interpolate amp,pha pair in complex cartesian coords
+
+        Args:
+            **kwargs: interpolation keywords passed to xarray.Dataset.interp command, e.g., lon, lat, method
+
+        Returns:
+            xr.Dataset: interpolated amp,pha dataset with variable attributes from the input
+        """
+        ds_uv = to_cartesian(self)
+        ds_uv_interp = ds_uv.interp(**kwargs)
+        ds_amp_pha = to_polar(ds_uv_interp)
+
+        ds_amp_pha.amp.attrs = self.amp.attrs
+        ds_amp_pha.pha.attrs = self.pha.attrs
+        return ds_amp_pha
+
     def _interp_xy(
             self,
             xy: ArrayLike,
-            method: Literal["complex", "linear", "nearest"] = "complex",
-            extrapolate: Literal["spherical", "nearest"] = "spherical") -> PointsDataset:
+            method: Literal["complex", "linear", "nearest"] = "complex") -> PointsDataset:
         """
         Internal method to interpolate xy points. This method is not intended for consumption.
 
         :param xy: Array of xy points
         :param method: Methods to use between complex, linear, nearest
-        :param extrapolate: Methods to use for extrapolation
         :return: PointsDataset
         """
-        xy = np.atleast_2d(xy)
-        amp_pha = np.empty(shape=xy.shape)
+        ds_points = create_points_dataset(xy)
+
         if method == "complex":
-            for i, ixy in enumerate(xy):
-                bnds = grid_around(
-                    xy=ixy,
-                    grid_x=self.lon,
-                    grid_y=self.lat,
-                    extrapolate=extrapolate
-                )
-                amp_pha_grid = self.sel(xy=bnds).values  # returns npoints x 2 (amp, pha) values
-                iamp, ipha = interp_complex_2D(
-                    xy=ixy,
-                    bnds=bnds,
-                    amp_pha=amp_pha_grid,
-                    pha_unit=self.units["pha"]
-                )
-
-                amp_pha[i, :] = np.array([iamp, ipha])
+            ds_interp = self._interp_complex(lon=ds_points.lon, lat=ds_points.lat)
         else:
-            xy_df = pd.DataFrame(xy, columns=["lon", "lat"])
-            famp = RegularGridInterpolator(
-                points=(self.amp[self.amp.dims[0]], self.amp[self.amp.dims[1]]),
-                values=self.amp.values, method=method)
-            xy_amp = xy_df.loc[:, self.amp.dims].values
-            amp = famp(xy_amp)
+            ds_interp = self.interp(lon=ds_points.lon, lat=ds_point.lat, method=method)
 
-            fpha = RegularGridInterpolator(
-                points=(self.pha[self.pha.dims[0]], self.pha[self.pha.dims[1]]),
-                values=self.pha.values, method=method)
-            xy_pha = xy_df.loc[:, self.pha.dims].values
-            pha = fpha(xy_pha)
+        # Add the amp/pha to ds_points
+        ds_points = ds_points.assign(amp=ds_interp.amp, pha=ds_interp.pha)
 
-            amp_pha = np.vstack([amp, pha]).T
+        # Adding attributes
+        ds_points.lon.attrs = self.lon.attrs
+        ds_points.lat.attrs = self.lat.attrs
+        ds_points.attrs = self.ds.attrs
 
-        # Create Points dataset
-        points = xr.DataArray(data=np.arange(len(xy)), dims="points")
-        lon = xr.DataArray(data=xy[:, 0], dims=("points"), coords={"points": points})
-        lat = xr.DataArray(data=xy[:, 1], dims=("points"), coords={"points": points})
-        amp = xr.DataArray(
-            data=amp_pha[:, 0],
-            dims="points",
-            coords={"points": points})
-        pha = xr.DataArray(
-            data=amp_pha[:, 1],
-            dims="points",
-            coords={"points": points})
-        ds = xr.Dataset({"lon": lon, "lat": lat, "amp": amp, "pha": pha})
-
-        return PointsDataset(dataset=ds, units=self.units)
+        return PointsDataset(dataset=ds_points, units=self.units)
 
     def _interp_ds(
             self,
             method: Literal["complex", "linear", "nearest"] = "linear",
-            extrapolate: Literal["spherical", "nearest"] = "spherical",
             **kwargs) -> GriddedDataset:
         """
         Internal method for interpolate dataset
 
         :param method: Method to use for interpolation
-        :param extrapolate: Method to use for extrapolation
         :param kwargs: Keywords to be userd for interpolation
         :return: GriddedDataset
         """
         if method == "complex":
-            # Get a consistent dataset using linear interpolation
-            ds_interp = self.ds.interp(method="linear", **kwargs)
-            X, Y = np.meshgrid(ds_interp.lon.values, ds_interp.lat.values)
-            xy = np.vstack([X.flatten(), Y.flatten()]).T
-            ds_xy = self._interp_xy(xy, method=method, extrapolate=extrapolate)
-            ds_interp.amp.values = np.reshape(ds_xy.amp.values, X.shape)
-            ds_interp.pha.values = np.reshape(ds_xy.pha.values, X.shape)
+            ds_interp = self._interp_complex(**kwargs)
+            ds_interp.attrs = self.ds.attrs
         else:
             ds_interp = self.ds.interp(method=method, **kwargs)
 
@@ -230,7 +217,6 @@ class GriddedDataset(Dataset):
             self,
             xy: ArrayLike = None,
             method: Literal["complex", "linear", "nearest"] = "linear",
-            extrapolate: Literal["spherical", "nearest"] = "spherical",
             **kwargs) -> Dataset:
         """
         Interpolate to a grid or a list of points
@@ -248,12 +234,12 @@ class GriddedDataset(Dataset):
         """
         if xy is not None:
             # we are doing an xy interpolate
-            ds_interp = self._interp_xy(xy=xy, method=method, extrapolate=extrapolate)
+            ds_interp = self._interp_xy(xy=xy, method=method)
         else:
             if len(kwargs) == 0:
                 raise Exception("Dataset interpolation requires keyworded lon and/or lat values")
             else:
-                ds_interp = self._interp_ds(method=method, extrapolate=extrapolate, **kwargs)
+                ds_interp = self._interp_ds(method=method, **kwargs)
 
         return ds_interp
 
@@ -297,14 +283,14 @@ class GriddedDataset(Dataset):
         :return: PointDataset or GriddedDataset
         """
         if xy is not None:
-            sel = self._sel_xy(xy=xy)
+            ds_sel = self._sel_xy(xy=xy)
         else:
             if len(kwargs) == 0:
                 raise Exception("Dataset selection requires keyworded lon and/or lat values")
             else:
-                sel = self._sel_ds(**kwargs)
+                ds_sel = self._sel_ds(**kwargs)
 
-        return sel
+        return ds_sel
 
     # routing xarray isel function
     def _isel_ds(self, **kwargs):
@@ -462,5 +448,32 @@ def read_gridded_dataset(
     return GriddedDataset(dataset=ds, units=units)
 
 
-def read_points_dataset(self):
+def read_points_dataset():
     raise NotImplementedError()
+
+
+def create_points_dataset(xy:ArrayLike) -> xr.Dataset:
+    """Create a point xarray dataset from a set of xy points
+
+    Args:
+        xy (ArrayLike): An (N, 2) set of points
+
+    Raises:
+        Exception: If the xy is not the correct size
+
+    Returns:
+        xr.Dataset: A point dataset with `lon` and `lat` variables along points coords
+    """
+    xy = np.array(xy)
+    nrows, ncols = xy.shape
+    if ncols != 2:
+        raise Exception(f"An array of lon, lat is expected with size (N, 2), found ({nrows}, {ncols})")
+    
+    points = xr.DataArray(data=np.arange(len(xy)), dims="points")
+    lon = xr.DataArray(data=xy[:, 0], dims=("points"), coords={"points": points})
+    lat = xr.DataArray(data=xy[:, 1], dims=("points"), coords={"points": points})
+    ds = xr.Dataset({
+        "lon":lon,
+        "lat":lat
+    })
+    return ds

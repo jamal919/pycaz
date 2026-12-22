@@ -2,8 +2,50 @@
 
 import numpy as np
 import matplotlib.tri as mtri
+import xarray as xr
 
 from pycaz.typing import Literal, ArrayLike
+
+def to_cartesian(ds:xr.Dataset) -> xr.Dataset:
+    """Convert amp,pha to cartesian coords u,v
+
+    u = amp * cos(pha)
+    v = amp * sin(pha)
+
+    Args:
+        ds (xr.Dataset): dataset containing amp, pha variables. pha is expected in degrees phase-lag.
+
+    Returns:
+        xr.Dataset: converted dataset of u and v
+    """
+    pha = np.radians(ds.pha)
+    u = ds.amp * np.cos(pha)
+    v = ds.amp * np.sin(pha)
+
+    ds_out = xr.Dataset({
+        "u":u,
+        "v":v
+    })
+    return ds_out
+
+def to_polar(ds:xr.Dataset) -> xr.Dataset:
+    """Convert u,v to amp,pha coordinates
+
+    Args:
+        ds (xr.Dataset): dataset containing u and v variables, e.g., generated with to_cartesian
+
+    Returns:
+        xr.Dataset: converted dataset of amp and pha
+    """
+    amp = np.hypot(ds.u, ds.v)
+    pha = np.degrees(np.atan2(ds.v, ds.u))
+
+    ds_out = xr.Dataset({
+        "amp":amp,
+        "pha":pha
+    })
+
+    return ds_out
 
 
 def coutier_classification(
