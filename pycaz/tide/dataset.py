@@ -184,15 +184,12 @@ class GriddedDataset(Dataset):
         else:
             ds_interp = self.interp(lon=ds_points.lon, lat=ds_point.lat, method=method)
 
-        # Add the amp/pha to ds_points
-        ds_points = ds_points.assign(amp=ds_interp.amp, pha=ds_interp.pha)
-
         # Adding attributes
-        ds_points.lon.attrs = self.lon.attrs
-        ds_points.lat.attrs = self.lat.attrs
-        ds_points.attrs = self.ds.attrs
+        ds_interp.lon.attrs = self.lon.attrs
+        ds_interp.lat.attrs = self.lat.attrs
+        ds_interp.attrs = self.ds.attrs
 
-        return PointsDataset(dataset=ds_points, units=self.units)
+        return PointsDataset(dataset=ds_interp, units=self.units)
 
     def _interp_ds(
             self,
