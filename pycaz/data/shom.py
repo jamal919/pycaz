@@ -23,7 +23,7 @@ def read_txt_archive(fdir:PathLike, reindex_freq="1h") -> pd.DataFrame:
         logging.debug(f"Processing {fname}")
         df = pd.read_csv(
             fname, 
-            skiprows=14, 
+            comment="#", 
             sep=";", 
             header=None, 
             names=["Datetime", "Value", "Flag"], 
@@ -32,7 +32,7 @@ def read_txt_archive(fdir:PathLike, reindex_freq="1h") -> pd.DataFrame:
 
         tempdata = pd.concat([tempdata, df])
 
-    if freq is None:
+    if reindex_freq is None:
         logging.info("Returning merged dataset without reindexing time")
         data = tempdata
     else:
