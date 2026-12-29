@@ -53,6 +53,9 @@ def read_jtwc(fname: PathLike, replace_zero_radial: bool = True) -> Track:
         logger.info(f'Reading {fname}')
 
     for linum, record in enumerate(records):
+        if not record.strip():
+            continue
+
         logger.info(f'Processing record {linum + 1}')
         fields = record.split(',')
 
